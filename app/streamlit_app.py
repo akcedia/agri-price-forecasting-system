@@ -26,8 +26,9 @@ st.markdown("A modular ML system predicting agricultural prices and generating *
 st.sidebar.header("1. Data Source")
 uploaded_file = st.sidebar.file_uploader("Upload local dataset (CSV / Excel)", type=["csv", "xlsx", "xls"])
 
-st.sidebar.header("2. Formatting")
+st.sidebar.header("2. Formatting & Settings")
 currency_symbol = st.sidebar.selectbox("Select Currency Symbol", ["₺", "$", "€", "£", "NPR", ""])
+target_margin_pct = st.sidebar.slider("Kar Beklentisi (Hold Threshold %)", min_value=0.0, max_value=20.0, value=2.0, step=0.5, help="Ürünü elde tutmak (HOLD) için beklediğiniz minimum kar yüzdesi.")
 
 @st.cache_data
 def load_raw_data(file_or_path):
@@ -118,7 +119,7 @@ with st.spinner("Training model and forecasting..."):
     current_price = df_product['price_avg'].iloc[-1]
     predicted_avg_7days = forecast_df['predicted_price'].mean()
     
-    threshold_value = 0.02 * current_price 
+    threshold_value = (target_margin_pct / 100.0) * current_price 
     decision = decision_logic(predicted_avg_7days, current_price, threshold=threshold_value)
     
     # --- LAYOUT: MATCHING USER DRAWING ---
@@ -129,7 +130,7 @@ with st.spinner("Training model and forecasting..."):
         st.info(f"""
         **MAE (Mean Absolute Error):** Modelin tahminlerinin gerçek fiyattan ortalama kaç birim ({currency_symbol}) saptığını gösterir.
         
-        **RMSE (Root Mean Square Error):** Büyük sapmaları daha çok cezalandıran bir hata metridir. Oran değildir, birimi {currency_symbol} cinsindendir.
+        **RMSE (Root Mean Square Error):** Büyük sapmaları daha çok cezalandıran hata metridir. Yeni eklediğimiz grafikteki gölgeli **Güven Aralığını (Confidence Interval)** çizerken bu değeri kullandık.
         """)
         st.markdown(f"**MAE:** `{currency_symbol}{eval_metrics['MAE']:.2f}`")
         st.markdown(f"**RMSE:** `{currency_symbol}{eval_metrics['RMSE']:.2f}`")
@@ -140,17 +141,30 @@ with st.spinner("Training model and forecasting..."):
         st.metric("Predicted 7-Day Avg", f"{currency_symbol}{predicted_avg_7days:.2f}")
         
         if decision == "HOLD":
-            st.metric("Action", "🛑 HOLD", "Expected to Rise/Profit")
+            st.metric("Action", "🛑 HOLD", f"Beklenen Kar > %{target_margin_pct:.1f}")
         else:
-            st.metric("Action", "✅ SELL", "-Expected to Fall/Stagnate")
+            st.metric("Action", "✅ SELL", f"Beklenen Kar < %{target_margin_pct:.1f}")
             
     with col_right:
         st.subheader("📈 Price Trend & Forecast")
         past_30 = df_product.iloc[-30:]
         
         fig, ax = plt.subplots(figsize=(10, 4))
+        # Gerçek Veri
         ax.plot(past_30['date'], past_30['price_avg'], label='Past (Actual)', color='blue', marker='o')
+        
+        # Tahmin Verisi
         ax.plot(forecast_df['date'], forecast_df['predicted_price'], label='Next 7 Days (Forecast)', color='orange', marker='x', linestyle='dashed')
+        
+        # Confidence Interval (Güven Aralığı) gölgelendirmesi
+        # Modele duyulan güveni RMSE üzerinden +-1 standart sapma (kaba yaklaşım) olarak çizdiriyoruz.
+        rmse_val = eval_metrics['RMSE']
+        lower_bound = forecast_df['predicted_price'] - rmse_val
+        upper_bound = forecast_df['predicted_price'] + rmse_val
+        # Eksi fiyat olamayacağı için lower_bound'u 0'da sınırla
+        lower_bound = lower_bound.clip(lower=0)
+        
+        ax.fill_between(forecast_df['date'], lower_bound, upper_bound, color='orange', alpha=0.2, label='Confidence Interval (±1 RMSE)')
         
         ax.set_title(f"Price Forecast: {selected_product}")
         ax.set_xlabel("Date")
